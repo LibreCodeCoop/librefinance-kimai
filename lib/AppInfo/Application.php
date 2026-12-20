@@ -7,6 +7,8 @@ declare(strict_types=1);
 
 namespace OCA\LibreFinanceKimai\AppInfo;
 
+use OCA\LibreFinanceCooperativeProduction\PublicAPI\RegisterProductionProvidersEvent;
+use OCA\LibreFinanceKimai\Listener\ProvidersListener;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -20,6 +22,9 @@ final class Application extends App implements IBootstrap {
 	}
 
 	public function register(IRegistrationContext $context): void {
+		// The event class belongs to the production module; the listener only runs when the
+		// module dispatches it, so the app loads (and does nothing) without the module.
+		$context->registerEventListener(RegisterProductionProvidersEvent::class, ProvidersListener::class);
 	}
 
 	public function boot(IBootContext $context): void {

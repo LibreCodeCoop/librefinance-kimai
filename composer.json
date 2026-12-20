@@ -7,8 +7,15 @@
     "php": ">=8.3 <8.6"
   },
   "require-dev": {
+    "librecodecoop/librefinance-cooperative-production": "dev-main",
     "phpunit/phpunit": "^11.5"
   },
+  "repositories": [
+    {
+      "type": "vcs",
+      "url": "https://github.com/LibreCodeCoop/librefinance-cooperative-production"
+    }
+  ],
   "autoload": {
     "psr-4": {
       "OCA\\LibreFinanceKimai\\": "lib/"
@@ -16,15 +23,19 @@
   },
   "autoload-dev": {
     "psr-4": {
-      "OCA\\LibreFinanceKimai\\Tests\\Unit\\": "tests/php/Unit/"
+      "OCA\\LibreFinanceKimai\\Tests\\Unit\\": "tests/php/Unit/",
+      "OCA\\LibreFinanceCooperativeProduction\\Tests\\Unit\\": "vendor/librecodecoop/librefinance-cooperative-production/tests/php/Unit/"
     }
   },
   "config": {
+    "allow-plugins": false,
+    "github-protocols": [
+      "https"
+    ],
     "platform": {
       "php": "8.3.0"
     },
-    "sort-packages": true,
-    "allow-plugins": false
+    "sort-packages": true
   },
   "scripts": {
     "lint": "find appinfo lib tests -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l",

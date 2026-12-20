@@ -38,6 +38,9 @@ jobs:
           ini-file: development
 
       - name: Install dependencies
+        # The production module is a development dependency fetched from GitHub.
+        env:
+          COMPOSER_AUTH: '{"github-oauth": {"github.com": "${{ secrets.GITHUB_TOKEN }}"}}'
         run: composer install --no-interaction --no-progress --prefer-dist
 
       - name: Unit tests

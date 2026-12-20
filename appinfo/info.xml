@@ -17,4 +17,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
   <website>https://github.com/LibreCodeCoop/librefinance-kimai</website>
   <bugs>https://github.com/LibreCodeCoop/librefinance-kimai/issues</bugs>
   <dependencies><php min-version="8.3" max-version="8.5"/><nextcloud min-version="35" max-version="36"/></dependencies>
+  <repair-steps>
+    <post-migration>
+      <step>OCA\LibreFinanceKimai\Migration\CopyFromProductionModule</step>
+    </post-migration>
+    <install>
+      <step>OCA\LibreFinanceKimai\Migration\CopyFromProductionModule</step>
+    </install>
+  </repair-steps>
 </info>
