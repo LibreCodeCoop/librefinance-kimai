@@ -7,8 +7,15 @@
     "php": ">=8.3 <8.6"
   },
   "require-dev": {
+    "librecodecoop/librefinance-cooperative-production": "dev-feat/kimai-external",
     "phpunit/phpunit": "^11.5"
   },
+  "repositories": [
+    {
+      "type": "vcs",
+      "url": "https://github.com/LibreCodeCoop/librefinance-cooperative-production"
+    }
+  ],
   "autoload": {
     "psr-4": {
       "OCA\\LibreFinanceKimai\\": "lib/"
@@ -16,12 +23,16 @@
   },
   "autoload-dev": {
     "psr-4": {
-      "OCA\\LibreFinanceKimai\\Tests\\Unit\\": "tests/php/Unit/"
+      "OCA\\LibreFinanceKimai\\Tests\\Unit\\": "tests/php/Unit/",
+      "OCA\\LibreFinanceCooperativeProduction\\Tests\\Unit\\": "vendor/librecodecoop/librefinance-cooperative-production/tests/php/Unit/"
     }
   },
   "config": {
     "platform": {
       "php": "8.3.0"
+    },
+    "preferred-install": {
+      "librecodecoop/librefinance-cooperative-production": "source"
     },
     "sort-packages": true,
     "allow-plugins": false
