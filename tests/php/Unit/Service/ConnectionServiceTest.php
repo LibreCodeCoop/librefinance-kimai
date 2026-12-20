@@ -22,14 +22,18 @@ final class ConnectionServiceTest extends DatabaseTestCase {
 	private const BASE = 'https://kimai.example.invalid';
 	private const TOKEN = 'synthetic-token-old';
 
-	/** @var array<string, string> credential identifier → stored token */
+	/** @var array<string, mixed> credential identifier → stored value */
 	private array $credentials = [];
+	private bool $failStore = false;
 
 	private function service(): ConnectionService {
 		$credentials = $this->createStub(ICredentialsManager::class);
-		$credentials->method('retrieve')->willReturnCallback(fn (string $uid, string $id): ?string => $this->credentials[$id] ?? null);
-		$credentials->method('store')->willReturnCallback(function (string $uid, string $id, mixed $token): void {
-			$this->credentials[$id] = $token;
+		$credentials->method('retrieve')->willReturnCallback(fn (string $uid, string $id): mixed => $this->credentials[$id] ?? null);
+		$credentials->method('store')->willReturnCallback(function (string $uid, string $id, mixed $value): void {
+			if ($this->failStore) {
+				throw new \RuntimeException('synthetic credentials failure');
+			}
+			$this->credentials[$id] = $value;
 		});
 		$credentials->method('delete')->willReturnCallback(function (string $uid, string $id): int {
 			$had = isset($this->credentials[$id]);
@@ -49,7 +53,44 @@ final class ConnectionServiceTest extends DatabaseTestCase {
 	}
 
 	private function storedToken(): ?string {
-		return $this->credentials['librefinance_kimai/connection/' . self::SPACE] ?? null;
+		return $this->credentials['librefinance_kimai/connection/' . self::SPACE]['token'] ?? null;
+	}
+
+	public function testTheTokenIsStoredWithItsBaseUrl(): void {
+		$this->configured();
+		self::assertSame(['baseUrl' => self::BASE, 'token' => self::TOKEN],
+			$this->credentials['librefinance_kimai/connection/' . self::SPACE]);
+	}
+
+	public function testATokenSavedForAnotherAddressIsNeverUsed(): void {
+		$service = $this->configured();
+		// What a fetch overlapping a change of address could read: the new
+		// address with the token of the old one.
+		$this->credentials['librefinance_kimai/connection/' . self::SPACE]
+			= ['baseUrl' => 'https://old.example.invalid', 'token' => 'synthetic-token-other'];
+		self::assertFalse($service->get(self::SPACE)['tokenSet']);
+		try {
+			$service->connection(self::SPACE);
+			self::fail('expected kimai_not_configured');
+		} catch (DomainException $e) {
+			self::assertSame('kimai_not_configured', $e->getMessage());
+		}
+		// A plain token without its address is not used either.
+		$this->credentials['librefinance_kimai/connection/' . self::SPACE] = 'synthetic-token-plain';
+		self::assertFalse($service->get(self::SPACE)['tokenSet']);
+	}
+
+	public function testAFailedTokenWriteKeepsTheSavedConnection(): void {
+		$service = $this->configured();
+		$this->failStore = true;
+		try {
+			$service->save(self::SPACE, 'https://kimai2.example.invalid', 'username', 'synthetic-token-new', 'synthetic-manager');
+			self::fail('expected the credentials failure');
+		} catch (\RuntimeException $e) {
+			self::assertSame('synthetic credentials failure', $e->getMessage());
+		}
+		self::assertSame(['baseUrl' => self::BASE, 'userField' => 'id', 'token' => self::TOKEN],
+			$service->connection(self::SPACE));
 	}
 
 	public function testChangingTheBaseUrlWithoutATokenIsRefusedAndChangesNothing(): void {

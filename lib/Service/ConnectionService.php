@@ -21,9 +21,11 @@ use OCP\Security\ICredentialsManager;
  * Kimai connection of a workspace (lfkm_connections) and the link of each
  * cooperative member to a Kimai user (lfkm_member_links). The API token is
  * kept only in the Nextcloud credentials manager (encrypted with the instance
- * secret), under a system-wide identifier per workspace; it is never
- * returned, only whether one is set. Callers pass the production module's
- * gate (ProductionGate) first.
+ * secret), under a system-wide identifier per workspace, together with the
+ * base URL it was saved for: a token is only ever used with that address,
+ * so a fetch that overlaps a change of address never sends the old token to
+ * the new host. It is never returned, only whether one is set. Callers pass
+ * the production module's gate (ProductionGate) first.
  *
  * @psalm-import-type LibreFinanceKimaiConnection from ResponseDefinitions
  * @psalm-import-type LibreFinanceKimaiLink from ResponseDefinitions
@@ -46,7 +48,7 @@ final class ConnectionService {
 			'configured' => $row !== null,
 			'baseUrl' => $row === null ? null : (string)$row['base_url'],
 			'userField' => $row === null ? 'id' : self::userField((string)$row['user_field']),
-			'tokenSet' => $this->token($spaceId) !== null,
+			'tokenSet' => $row !== null && $this->token($spaceId, (string)$row['base_url']) !== null,
 			'updatedBy' => $row === null ? null : (string)$row['updated_by'],
 			'updatedAt' => $row === null ? null : (int)$row['updated_at'],
 		];
@@ -71,8 +73,8 @@ final class ConnectionService {
 			throw new DomainException('invalid_token');
 		}
 		$row = $this->row($spaceId);
-		if (self::tokenRequired($row === null ? null : (string)$row['base_url'], $this->token($spaceId) !== null,
-			$baseUrl, $token)) {
+		if (self::tokenRequired($row === null ? null : (string)$row['base_url'],
+			$row !== null && $this->token($spaceId, (string)$row['base_url']) !== null, $baseUrl, $token)) {
 			throw new DomainException('kimai_token_required');
 		}
 		$values = [
@@ -81,32 +83,39 @@ final class ConnectionService {
 			'updated_by' => [$uid, IQueryBuilder::PARAM_STR],
 			'updated_at' => [$this->time->getTime(), IQueryBuilder::PARAM_INT],
 		];
-		$update = $this->db->getQueryBuilder();
-		$update->update(self::TABLE);
-		foreach ($values as $column => [$value, $type]) {
-			$update->set($column, $update->createNamedParameter($value, $type));
-		}
-		$update->where($update->expr()->eq('space_id', $update->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
-		if ($update->executeStatement() === 0) {
-			$insert = $this->db->getQueryBuilder();
-			$insert->insert(self::TABLE)
-				->setValue('space_id', $insert->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT));
+		// The address and the token change together or not at all.
+		$this->db->beginTransaction();
+		try {
+			$update = $this->db->getQueryBuilder();
+			$update->update(self::TABLE);
 			foreach ($values as $column => [$value, $type]) {
-				$insert->setValue($column, $insert->createNamedParameter($value, $type));
+				$update->set($column, $update->createNamedParameter($value, $type));
 			}
-			try {
-				$insert->executeStatement();
-			} catch (DbException $e) {
-				if ($e->getReason() === DbException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
-					throw new DomainException('concurrent_change', previous: $e);
+			$update->where($update->expr()->eq('space_id', $update->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+			if ($update->executeStatement() === 0) {
+				$insert = $this->db->getQueryBuilder();
+				$insert->insert(self::TABLE)
+					->setValue('space_id', $insert->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT));
+				foreach ($values as $column => [$value, $type]) {
+					$insert->setValue($column, $insert->createNamedParameter($value, $type));
 				}
-				throw $e;
+				$insert->executeStatement();
 			}
-		}
-		if ($token === '') {
-			$this->credentials->delete('', self::credentialId($spaceId));
-		} elseif ($token !== null) {
-			$this->credentials->store('', self::credentialId($spaceId), $token);
+			if ($token === '') {
+				$this->credentials->delete('', self::credentialId($spaceId));
+			} elseif ($token !== null) {
+				$this->credentials->store('', self::credentialId($spaceId), self::credential($baseUrl, $token));
+			}
+			$this->db->commit();
+		} catch (DbException $e) {
+			$this->db->rollBack();
+			if ($e->getReason() === DbException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+				throw new DomainException('concurrent_change', previous: $e);
+			}
+			throw $e;
+		} catch (\Throwable $e) {
+			$this->db->rollBack();
+			throw $e;
 		}
 		return $this->get($spaceId);
 	}
@@ -119,7 +128,7 @@ final class ConnectionService {
 	 */
 	public function connection(int $spaceId): array {
 		$row = $this->row($spaceId);
-		$token = $this->token($spaceId);
+		$token = $row === null ? null : $this->token($spaceId, (string)$row['base_url']);
 		if ($row === null || $token === null) {
 			throw new DomainException('kimai_not_configured');
 		}
@@ -232,9 +241,24 @@ final class ConnectionService {
 		};
 	}
 
-	private function token(int $spaceId): ?string {
-		$token = $this->credentials->retrieve('', self::credentialId($spaceId));
+	/** The stored token, only when it was saved for this base URL. */
+	private function token(int $spaceId, string $baseUrl): ?string {
+		$stored = $this->credentials->retrieve('', self::credentialId($spaceId));
+		if (!is_array($stored) || ($stored['baseUrl'] ?? null) !== $baseUrl) {
+			return null;
+		}
+		$token = $stored['token'] ?? null;
 		return is_string($token) && $token !== '' ? $token : null;
+	}
+
+	/**
+	 * What the credentials manager keeps: the token and the base URL it was
+	 * saved for.
+	 *
+	 * @return array{baseUrl: string, token: string}
+	 */
+	public static function credential(string $baseUrl, #[\SensitiveParameter] string $token): array {
+		return ['baseUrl' => $baseUrl, 'token' => $token];
 	}
 
 	public static function credentialId(int $spaceId): string {

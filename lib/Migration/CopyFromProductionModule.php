@@ -65,13 +65,16 @@ final class CopyFromProductionModule implements IRepairStep {
 			}
 			$this->db->beginTransaction();
 			try {
+				// The token is copied in the same transaction (the credentials
+				// manager keeps it in the database): when it fails nothing is
+				// kept, and the next run copies the workspace again.
 				$this->copySpace($spaceId);
+				$this->copyToken($spaceId);
 				$this->db->commit();
 			} catch (Throwable $e) {
 				$this->db->rollBack();
 				throw $e;
 			}
-			$this->copyToken($spaceId);
 			$copied++;
 		}
 		if ($copied > 0) {
@@ -129,15 +132,22 @@ final class CopyFromProductionModule implements IRepairStep {
 		}
 	}
 
+	/** The module's token, bound to the base URL just copied; the module's own entry is kept. */
 	private function copyToken(int $spaceId): void {
+		$q = $this->db->getQueryBuilder();
+		$q->select('base_url')->from(ConnectionService::TABLE)
+			->where($q->expr()->eq('space_id', $q->createNamedParameter($spaceId, IQueryBuilder::PARAM_INT)));
+		$baseUrl = $q->executeQuery()->fetchOne();
+		if (!is_string($baseUrl) || $baseUrl === '') {
+			return;
+		}
 		$new = ConnectionService::credentialId($spaceId);
-		$current = $this->credentials->retrieve('', $new);
-		if (is_string($current) && $current !== '') {
+		if ($this->credentials->retrieve('', $new) !== null) {
 			return;
 		}
 		$legacy = $this->credentials->retrieve('', self::LEGACY_CREDENTIAL . $spaceId);
 		if (is_string($legacy) && $legacy !== '') {
-			$this->credentials->store('', $new, $legacy);
+			$this->credentials->store('', $new, ConnectionService::credential($baseUrl, $legacy));
 		}
 	}
 }

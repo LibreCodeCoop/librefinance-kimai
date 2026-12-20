@@ -35,7 +35,8 @@ $t->checkModule('connection copied from the module', $a, $app, 'GET', $base . '/
 		&& ($v['userField'] ?? null) === 'username' && ($v['tokenSet'] ?? null) === true
 		&& !str_contains(json_encode($v), $state['token']));
 $t->record('token copied under the connector\'s key, the module\'s kept',
-	$credentials->retrieve('', 'librefinance_kimai/connection/' . $spaceId) === $state['token']
+	$credentials->retrieve('', 'librefinance_kimai/connection/' . $spaceId)
+		=== ['baseUrl' => 'https://kimai.example.invalid', 'token' => $state['token']]
 	&& $credentials->retrieve('', 'librefinance_coop_production/kimai/' . $spaceId) === $state['token'], 'credentials');
 $t->checkModule('member link copied', $a, $app, 'GET', $base . '/links', null, 200,
 	static fn (array $v): bool => array_column($v['links'] ?? [], 'kimaiUser', 'memberId') === [$memberId => 'synthetic17']);

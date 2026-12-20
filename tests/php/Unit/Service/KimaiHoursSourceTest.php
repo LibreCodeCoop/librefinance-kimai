@@ -103,7 +103,10 @@ final class KimaiHoursSourceTest extends DatabaseTestCase {
 		$time = $this->createStub(ITimeFactory::class);
 		$time->method('getTime')->willReturn(1767225600);
 		$credentials = $this->createStub(ICredentialsManager::class);
-		$credentials->method('retrieve')->willReturn('synthetic-token');
+		// The connector keeps the token with its base URL, the module keeps it alone.
+		$credentials->method('retrieve')->willReturnCallback(static fn (string $uid, string $id): mixed
+			=> str_starts_with($id, 'librefinance_kimai/')
+				? ['baseUrl' => 'https://kimai.example.invalid', 'token' => 'synthetic-token'] : 'synthetic-token');
 		$http = $this->createStub(IClient::class);
 		$http->method('get')->willReturnCallback(function (string $url): IResponse {
 			$path = (string)parse_url($url, PHP_URL_PATH);
