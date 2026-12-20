@@ -7,7 +7,7 @@
     "php": ">=8.3 <8.6"
   },
   "require-dev": {
-    "librecodecoop/librefinance-cooperative-production": "dev-feat/kimai-external",
+    "librecodecoop/librefinance-cooperative-production": "dev-main",
     "phpunit/phpunit": "^11.5"
   },
   "repositories": [
@@ -28,14 +28,14 @@
     }
   },
   "config": {
+    "allow-plugins": false,
+    "github-protocols": [
+      "https"
+    ],
     "platform": {
       "php": "8.3.0"
     },
-    "preferred-install": {
-      "librecodecoop/librefinance-cooperative-production": "source"
-    },
-    "sort-packages": true,
-    "allow-plugins": false
+    "sort-packages": true
   },
   "scripts": {
     "lint": "find appinfo lib tests -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l",
