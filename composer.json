@@ -1,0 +1,35 @@
+{
+  "name": "librecodecoop/librefinance-kimai",
+  "description": "Kimai time tracking connector for LibreFinance cooperative production.",
+  "type": "project",
+  "license": "AGPL-3.0-or-later",
+  "require": {
+    "php": ">=8.3 <8.6"
+  },
+  "require-dev": {
+    "phpunit/phpunit": "^11.5"
+  },
+  "autoload": {
+    "psr-4": {
+      "OCA\\LibreFinanceKimai\\": "lib/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "OCA\\LibreFinanceKimai\\Tests\\Unit\\": "tests/php/Unit/"
+    }
+  },
+  "config": {
+    "platform": {
+      "php": "8.3.0"
+    },
+    "sort-packages": true,
+    "allow-plugins": false
+  },
+  "scripts": {
+    "lint": "find appinfo lib tests -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l",
+    "test:unit": "phpunit --configuration phpunit.xml --no-coverage",
+    "openapi": "@php vendor-bin/openapi-extractor/vendor/bin/generate-spec . openapi.json",
+    "openapi:check": "d=$(mktemp -d) && php vendor-bin/openapi-extractor/vendor/bin/generate-spec . \"$d/openapi.json\" >/dev/null && cmp openapi.json \"$d/openapi.json\""
+  }
+}
