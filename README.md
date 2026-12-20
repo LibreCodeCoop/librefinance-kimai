@@ -28,6 +28,10 @@ enabled in the workspace and the manager role). See `openapi.json`.
 | `GET /api/spaces/{spaceId}/links`, `PUT /api/spaces/{spaceId}/members/{memberId}/link` | Link of each member to a Kimai user |
 | `GET`/`PUT /api/spaces/{spaceId}/customers`, `DELETE /api/spaces/{spaceId}/customers/{mappingId}` | Kimai customer → LibreFinance contact |
 
+The app lists these screens (`kimai`: `connection`, `customers`, `links`) in
+the module's `GET /capabilities`, so the LibreFinance screens call these
+routes instead of the module's.
+
 The hours are imported with the module's `POST /hours/{competence}/kimai`.
 Which entries count and the contracts derived from the Kimai time budgets
 are the module's rules (`TimeTrackerRules`); this app only reads Kimai and

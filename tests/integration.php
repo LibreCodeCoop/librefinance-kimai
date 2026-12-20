@@ -46,8 +46,9 @@ $customers = $t->checkModule('only the Kimai customer mapping copied', $a, $app,
 		&& ($v['customers'][0]['kimaiCustomerName'] ?? null) === 'Synthetic K');
 
 // The module now uses the connector's source and leaves the Kimai settings to it.
-$t->checkModule('the module offers the connector\'s kimai source', $a, $module, 'GET', $base . '/capabilities', null, 200,
-	static fn (array $v): bool => ($v['hoursSources'] ?? null) === ['csv', 'kimai']);
+$t->checkModule('the module offers the connector\'s kimai source and screens', $a, $module, 'GET', $base . '/capabilities', null, 200,
+	static fn (array $v): bool => ($v['hoursSources'] ?? null) === ['csv', 'kimai']
+		&& in_array(['key' => 'kimai', 'capabilities' => ['connection', 'customers', 'links']], $v['settings'] ?? [], true));
 $t->checkModule('the module still reads its Kimai connection', $a, $module, 'GET', $base . '/kimai', null, 200);
 $managed = static fn (array $v): bool => ($v['error'] ?? null) === 'kimai_managed_by_connector';
 $t->checkModule('the module refuses to change the Kimai connection', $a, $module, 'PUT', $base . '/kimai',
