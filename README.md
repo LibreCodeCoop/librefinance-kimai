@@ -15,7 +15,9 @@ registers the `kimai` hours source of the module: the module's
 `POST /hours/{competence}/kimai` imports the month's timesheets through it.
 
 Requires LibreFinance and LibreFinance Cooperative Production (0.8.5 or
-later). Development preview.
+later). Since module 0.9 the module has no Kimai source or settings of its
+own: install this app in the same maintenance window (see the module's
+`docs/UPGRADE.md`). Development preview.
 
 ## API
 
@@ -35,7 +37,10 @@ routes instead of the module's.
 The hours are imported with the module's `POST /hours/{competence}/kimai`.
 Which entries count and the contracts derived from the Kimai time budgets
 are the module's rules (`TimeTrackerRules`); this app only reads Kimai and
-maps users and customers.
+maps users and customers. Since module 0.9 those rules are the time tracker
+policy another app registers (the LibreCode app registers the legacy
+LibreCode rules); without one every mapped entry counts and no contract is
+derived.
 
 ## Taking over from the module
 
@@ -43,8 +48,9 @@ Before this app, the module kept the Kimai settings itself. Installing or
 upgrading this app copies, for each workspace this app has nothing of yet,
 the module's Kimai connection, member links, Kimai customer mappings and API
 token (the token under this app's credential key). The module's copy is left
-in place; while this app is installed the module refuses to change it
-(`409 kimai_managed_by_connector`) and imports through this app.
+in place, read-only: module 0.8 refuses to change it while this app is
+installed (`409 kimai_managed_by_connector`) and imports through this app;
+module 0.9 no longer has routes for it and imports only through this app.
 
 ## Development
 
@@ -56,7 +62,8 @@ composer run test:unit
 ```
 
 Unit tests use synthetic data only. They run against the module's code
-(a development dependency), and check that this app's hours source answers
-exactly as the module's own Kimai source. The installed-Nextcloud suite is
-`tests/integration-setup.php` (before enabling this app) then
-`tests/integration.php`.
+(a development dependency), and check how this app's hours source maps the
+entries and hands them to the module's time tracker rules. The
+installed-Nextcloud suite is `tests/integration-setup.php` (on module 0.8,
+before enabling this app), then, after upgrading the module to 0.9 and
+enabling this app, `tests/integration.php`.

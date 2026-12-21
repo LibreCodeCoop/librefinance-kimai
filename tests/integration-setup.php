@@ -5,7 +5,7 @@
  */
 declare(strict_types=1);
 // Installed-Nextcloud suite, first part: run from apps/librefinance_kimai with LibreFinance and the
-// cooperative production module installed and THIS APP NOT YET ENABLED. It configures Kimai in the
+// cooperative production module 0.8 installed and THIS APP NOT YET ENABLED. It configures Kimai in the
 // module (as before this app existed); tests/integration.php then checks what enabling this app
 // took over. Synthetic data only.
 if (!defined('OC_CONSOLE')) {

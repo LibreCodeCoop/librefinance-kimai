@@ -49,12 +49,11 @@ $customers = $t->checkModule('only the Kimai customer mapping copied', $a, $app,
 $t->checkModule('the module offers the connector\'s kimai source and screens', $a, $module, 'GET', $base . '/capabilities', null, 200,
 	static fn (array $v): bool => ($v['hoursSources'] ?? null) === ['csv', 'kimai']
 		&& in_array(['key' => 'kimai', 'capabilities' => ['connection', 'customers', 'links']], $v['settings'] ?? [], true));
-$t->checkModule('the module still reads its Kimai connection', $a, $module, 'GET', $base . '/kimai', null, 200);
+// Since module 0.9 its Kimai connection and links routes are gone: they are the connector's.
+$t->checkModule('the module has no Kimai connection route', $a, $module, 'GET', $base . '/kimai', null, 404);
+$t->checkModule('the module has no Kimai link route', $a, $module, 'PUT', $base . '/members/' . $memberId . '/kimai',
+	['kimaiUser' => 'synthetic18'], 404);
 $managed = static fn (array $v): bool => ($v['error'] ?? null) === 'kimai_managed_by_connector';
-$t->checkModule('the module refuses to change the Kimai connection', $a, $module, 'PUT', $base . '/kimai',
-	['baseUrl' => 'https://kimai.example.invalid', 'userField' => 'id'], 409, $managed);
-$t->checkModule('the module refuses to change Kimai links', $a, $module, 'PUT', $base . '/members/' . $memberId . '/kimai',
-	['kimaiUser' => 'synthetic18'], 409, $managed);
 $t->checkModule('the module refuses to map Kimai customers', $a, $module, 'PUT', $base . '/customer-mappings',
 	['source' => 'kimai', 'externalId' => '42', 'contactId' => $contacts['external']], 409, $managed);
 $moduleMappings = $t->checkModule('module mappings', $a, $module, 'GET', $base . '/customer-mappings?source=kimai', null, 200);

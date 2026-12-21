@@ -8,15 +8,13 @@ declare(strict_types=1);
 namespace OCA\LibreFinanceKimai\Tests\Unit\Service;
 
 use OCA\LibreFinance\PublicAPI\FinanceApi;
-use OCA\LibreFinanceCooperativeProduction\Domain\Hours\ImportErrors;
 use OCA\LibreFinanceCooperativeProduction\PublicAPI\ProductionDirectory;
+use OCA\LibreFinanceCooperativeProduction\PublicAPI\RegisterProductionProvidersEvent;
+use OCA\LibreFinanceCooperativeProduction\PublicAPI\TimeTrackerPolicy;
 use OCA\LibreFinanceCooperativeProduction\PublicAPI\TimeTrackerRules;
-use OCA\LibreFinanceCooperativeProduction\Service\CustomerMappingService;
 use OCA\LibreFinanceCooperativeProduction\Service\Hours\ActiveMembers;
-use OCA\LibreFinanceCooperativeProduction\Service\Hours\KimaiHoursSource as ModuleKimaiHoursSource;
-use OCA\LibreFinanceCooperativeProduction\Service\Kimai\KimaiClient as ModuleKimaiClient;
-use OCA\LibreFinanceCooperativeProduction\Service\KimaiSettingsService;
 use OCA\LibreFinanceCooperativeProduction\Service\MemberService;
+use OCA\LibreFinanceCooperativeProduction\Service\Production\ProviderRegistry;
 use OCA\LibreFinanceCooperativeProduction\Service\SettingsService;
 use OCA\LibreFinanceCooperativeProduction\Tests\Unit\Service\DatabaseTestCase;
 use OCA\LibreFinanceKimai\Service\ConnectionService;
@@ -25,16 +23,18 @@ use OCA\LibreFinanceKimai\Service\KimaiClient;
 use OCA\LibreFinanceKimai\Service\KimaiHoursSource;
 use OCA\LibreFinanceKimai\Tests\Unit\Domain\TimesheetMapperTest;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\EventDispatcher\Event;
+use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
 use OCP\Http\Client\IResponse;
 use OCP\Security\ICredentialsManager;
 
 /**
- * The connector's source against the production module's own kimai source,
- * on the same synthetic workspace (module tables lfcp_*, connector tables
- * lfkm_* holding the same connection, links and mappings) and the same fake
- * Kimai: every result and error must be identical.
+ * The connector's source on a synthetic workspace (module tables lfcp_*,
+ * connector tables lfkm_*) and a fake Kimai: it maps the entries, refuses
+ * what it cannot map, and leaves which entries count and the contracts to
+ * the module's time tracker rules, that is to the policy an app registered.
  */
 final class KimaiHoursSourceTest extends DatabaseTestCase {
 	private const SPACE = 7;
@@ -71,16 +71,7 @@ final class KimaiHoursSourceTest extends DatabaseTestCase {
 				'payment_day' => null]],
 			'lfcp_members' => [$one['lfcp_members'], $two['lfcp_members']],
 			'lfcp_member_versions' => [$one['lfcp_member_versions'], $two['lfcp_member_versions']],
-			// The module's copy of the Kimai settings ...
-			'lfcp_kimai' => [$common + ['base_url' => 'https://kimai.example.invalid', 'user_field' => 'id']],
-			'lfcp_member_links' => [$common + ['source' => 'kimai', 'member_id' => 1, 'external_id' => '10'],
-				$common + ['source' => 'kimai', 'member_id' => 2, 'external_id' => '11']],
-			'lfcp_customer_map' => [
-				$common + ['id' => 1, 'source' => 'kimai', 'external_id' => '1000', 'external_name' => null, 'contact_id' => self::EXTERNAL],
-				$common + ['id' => 2, 'source' => 'kimai', 'external_id' => '2000', 'external_name' => null, 'contact_id' => self::INTERNAL],
-				$common + ['id' => 3, 'source' => 'csv', 'external_id' => '3000', 'external_name' => null, 'contact_id' => 51],
-			],
-			// ... and the connector's.
+			// The connector's Kimai settings.
 			'lfkm_connections' => [$common + ['base_url' => 'https://kimai.example.invalid', 'user_field' => 'id']],
 			'lfkm_member_links' => [$common + ['member_id' => 1, 'external_id' => '10'],
 				$common + ['member_id' => 2, 'external_id' => '11']],
@@ -96,17 +87,32 @@ final class KimaiHoursSourceTest extends DatabaseTestCase {
 		];
 	}
 
-	/** @return array{0: KimaiHoursSource, 1: ModuleKimaiHoursSource} */
-	private function sources(): array {
+	/** The time tracker rules, with $policy registered by another app (or none). */
+	private function rules(?TimeTrackerPolicy $policy): TimeTrackerRules {
+		$db = $this->db();
+		$finance = $this->createStub(FinanceApi::class);
+		$time = $this->createStub(ITimeFactory::class);
+		$time->method('getTime')->willReturn(1767225600);
+		$dispatcher = new class($policy) implements IEventDispatcher {
+			public function __construct(private ?TimeTrackerPolicy $policy) {
+			}
+
+			public function dispatchTyped(Event $event): void {
+				if ($this->policy !== null && $event instanceof RegisterProductionProvidersEvent) {
+					$event->registerTimeTrackerPolicy($this->policy);
+				}
+			}
+		};
+		return new TimeTrackerRules(new SettingsService($db, $finance, $time), new ProviderRegistry($dispatcher));
+	}
+
+	private function source(?TimeTrackerPolicy $policy = null): KimaiHoursSource {
 		$db = $this->db();
 		$finance = $this->createStub(FinanceApi::class);
 		$time = $this->createStub(ITimeFactory::class);
 		$time->method('getTime')->willReturn(1767225600);
 		$credentials = $this->createStub(ICredentialsManager::class);
-		// The connector keeps the token with its base URL, the module keeps it alone.
-		$credentials->method('retrieve')->willReturnCallback(static fn (string $uid, string $id): mixed
-			=> str_starts_with($id, 'librefinance_kimai/')
-				? ['baseUrl' => 'https://kimai.example.invalid', 'token' => 'synthetic-token'] : 'synthetic-token');
+		$credentials->method('retrieve')->willReturn(['baseUrl' => 'https://kimai.example.invalid', 'token' => 'synthetic-token']);
 		$http = $this->createStub(IClient::class);
 		$http->method('get')->willReturnCallback(function (string $url): IResponse {
 			$path = (string)parse_url($url, PHP_URL_PATH);
@@ -125,15 +131,9 @@ final class KimaiHoursSourceTest extends DatabaseTestCase {
 		$clients = $this->createStub(IClientService::class);
 		$clients->method('newClient')->willReturn($http);
 		$members = new MemberService($db, $finance, $time);
-		$active = new ActiveMembers($members);
-		$directory = new ProductionDirectory($members, $active, $finance);
-		$rules = new TimeTrackerRules(new SettingsService($db, $finance, $time));
-		return [
-			new KimaiHoursSource(new ConnectionService($db, $credentials, $time), new CustomerMapService($db, $directory, $time),
-				new KimaiClient($clients), $directory, $rules),
-			new ModuleKimaiHoursSource($active, new CustomerMappingService($db, $finance, $time),
-				new KimaiSettingsService($db, $credentials, $time), new ModuleKimaiClient($clients), $rules),
-		];
+		$directory = new ProductionDirectory($members, new ActiveMembers($members), $finance);
+		return new KimaiHoursSource(new ConnectionService($db, $credentials, $time), new CustomerMapService($db, $directory, $time),
+			new KimaiClient($clients), $directory, $this->rules($policy));
 	}
 
 	/** @param array<array-key, mixed> $body */
@@ -145,71 +145,104 @@ final class KimaiHoursSourceTest extends DatabaseTestCase {
 		return $response;
 	}
 
-	/**
-	 * Both sources' answer (the module's raises its errors), and the Kimai calls of each.
-	 *
-	 * @return array{0: array<string, mixed>, 1: array<string, mixed>}
-	 */
-	private function both(bool $contracted = true): array {
-		[$connector, $module] = $this->sources();
+	/** @return array<string, mixed> the source's answer and the Kimai calls */
+	private function fetch(?TimeTrackerPolicy $policy = null, bool $contracted = true): array {
+		$source = $this->source($policy);
 		$this->calls = [];
-		$mine = $connector->fetch(self::SPACE, self::MONTH, ['contracted' => $contracted]);
-		$mine['calls'] = $this->calls;
-		$this->calls = [];
-		try {
-			$theirs = $module->fetch(self::SPACE, self::MONTH, ['contracted' => $contracted]);
-		} catch (ImportErrors $e) {
-			$theirs = ['hours' => [], 'skipped' => 0, 'contracts' => null, 'errors' => $e->errors];
-		}
-		$theirs['calls'] = $this->calls;
-		return [$mine, $theirs];
+		$result = $source->fetch(self::SPACE, self::MONTH, ['contracted' => $contracted]);
+		$result['calls'] = $this->calls;
+		return $result;
 	}
 
-	public function testCountsAndContractsAsTheModulesOwnSource(): void {
-		$this->timesheets = [
-			// 2 h on budgeted project 100 (36 h) of external customer 1000, 1 h on internal customer 2000,
-			// 3 h on unbudgeted project 101 and 1 h on project 102 that starts next month (both dropped),
-			// one running entry (skipped).
+	/** @return list<array<string, mixed>> */
+	private function month(): array {
+		// 2 h on budgeted project 100 of external customer 1000, 1 h on internal customer 2000, 3 h on
+		// unbudgeted project 101 and 1 h on project 102 that starts next month, one running entry (skipped).
+		return [
 			TimesheetMapperTest::sheet(1, 10, 100, 1000, 2 * self::H),
 			TimesheetMapperTest::sheet(2, 10, 200, 2000, self::H),
 			TimesheetMapperTest::sheet(3, 10, 101, 1000, 3 * self::H),
 			TimesheetMapperTest::sheet(4, 10, 102, 1000, self::H),
 			TimesheetMapperTest::sheet(5, 10, 100, 1000, 0, end: null),
 		];
+	}
+
+	public function testWithoutAPolicyEveryMappedEntryCountsAndNoContractIsDerived(): void {
+		$this->timesheets = $this->month();
+		$result = $this->fetch();
+		self::assertSame([[1, self::EXTERNAL, 2 * self::H], [2, self::INTERNAL, self::H], [3, self::EXTERNAL, 3 * self::H],
+			[4, self::EXTERNAL, self::H]],
+			array_map(static fn (array $h): array => [$h['row'], $h['contactId'], $h['seconds']], $result['hours']));
+		self::assertSame(1, $result['skipped']);
+		self::assertNull($result['contracts']);
+		self::assertSame([], $result['errors']);
+		// No project or customer detail is read.
+		self::assertSame(['/api/timesheets'], array_keys($result['calls']));
+	}
+
+	public function testTheRegisteredPolicyDecidesWhatCountsAndTheContracts(): void {
+		$this->timesheets = $this->month();
+		// A policy that keeps the entries of budgeted projects, reading each project and customer once.
+		$policy = new class implements TimeTrackerPolicy {
+			/** @var list<array<string, mixed>> */
+			public array $seen = [];
+
+			public function id(): string {
+				return 'synthetic';
+			}
+
+			public function apply(int $spaceId, string $competence, array $entries, \Closure $project, \Closure $customer,
+				bool $contracted, array $internal): array {
+				$this->seen[] = [$spaceId, $competence, $contracted, $internal];
+				$kept = [];
+				$budgets = [];
+				foreach ($entries as $e) {
+					if (isset($internal[$e['contactId']])) {
+						$kept[] = $e;
+						continue;
+					}
+					$budgets[$e['projectId']] ??= (int)($project($e['projectId'])['timeBudget'] ?? 0);
+					if ($budgets[$e['projectId']] > 0 && $e['projectId'] !== 102) {
+						$kept[] = $e;
+					}
+				}
+				$contracts = $contracted ? [$kept[0]['contactId'] => (int)$customer($kept[0]['customerId'])['timeBudget']] : null;
+				return ['entries' => $kept, 'dropped' => count($entries) - count($kept), 'contracts' => $contracts];
+			}
+		};
 		foreach ([true, false] as $contracted) {
-			[$mine, $theirs] = $this->both($contracted);
-			self::assertSame($theirs, $mine);
+			$result = $this->fetch($policy, $contracted);
 			self::assertSame([[1, self::EXTERNAL, 2 * self::H], [2, self::INTERNAL, self::H]],
-				array_map(static fn (array $h): array => [$h['row'], $h['contactId'], $h['seconds']], $mine['hours']));
-			self::assertSame(3, $mine['skipped']);
-			// The customer budget (40 h) is above the project's (36 h) and the 2 h worked.
-			self::assertSame($contracted ? [self::EXTERNAL => 40 * self::H] : null, $mine['contracts']);
-			self::assertSame([], $mine['errors']);
-			// Each project and customer detail is read once.
-			self::assertSame(1, $mine['calls']['/api/projects/100']);
+				array_map(static fn (array $h): array => [$h['row'], $h['contactId'], $h['seconds']], $result['hours']));
+			// The running entry and the two the policy dropped.
+			self::assertSame(3, $result['skipped']);
+			self::assertSame($contracted ? [self::EXTERNAL => 40 * self::H] : null, $result['contracts']);
+			self::assertSame([], $result['errors']);
+			self::assertSame(1, $result['calls']['/api/projects/100']);
+			self::assertSame($contracted ? 1 : null, $result['calls']['/api/customers/1000'] ?? null);
+			// The workspace's internal contacts are passed to the policy.
+			self::assertSame([self::SPACE, self::MONTH, $contracted, [self::INTERNAL => true]], end($policy->seen));
 		}
 	}
 
-	public function testRefusesUnlinkedUsersUnmappedCustomersAsTheModulesOwnSource(): void {
+	public function testRefusesUnlinkedUsersAndUnmappedCustomers(): void {
 		$this->timesheets = [
 			TimesheetMapperTest::sheet(1, 12, 100, 1000, self::H),
 			TimesheetMapperTest::sheet(2, 10, 100, 3000, self::H),
 			TimesheetMapperTest::sheet(3, 12, 100, 3000, self::H),
 		];
-		[$mine, $theirs] = $this->both();
-		self::assertSame($theirs, $mine);
-		self::assertSame(['kimai_user_not_linked', 'customer_not_mapped'], array_column($mine['errors'], 'code'));
-		self::assertSame([], $mine['hours']);
+		$result = $this->fetch();
+		self::assertSame(['kimai_user_not_linked', 'customer_not_mapped'], array_column($result['errors'], 'code'));
+		self::assertSame([], $result['hours']);
 	}
 
-	public function testRefusesAMemberInactiveInTheCompetenceAsTheModulesOwnSource(): void {
+	public function testRefusesAMemberInactiveInTheCompetence(): void {
 		$this->timesheets = [
 			TimesheetMapperTest::sheet(1, 11, 100, 1000, self::H),
 			TimesheetMapperTest::sheet(2, 11, 100, 1000, self::H),
 			TimesheetMapperTest::sheet(3, 10, 100, 1000, self::H),
 		];
-		[$mine, $theirs] = $this->both();
-		self::assertSame($theirs, $mine);
-		self::assertSame([['row' => 1, 'column' => 'user', 'code' => 'member_inactive', 'reference' => '2']], $mine['errors']);
+		$result = $this->fetch();
+		self::assertSame([['row' => 1, 'column' => 'user', 'code' => 'member_inactive', 'reference' => '2']], $result['errors']);
 	}
 }
